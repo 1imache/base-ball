@@ -1,0 +1,2238 @@
+<!DOCTYPE html>
+<!--
+==============================================
+  야구 심리전 게임 - 단일 HTML 완성본
+==============================================
+
+[타격 선택지 성향]
+- 큰 스윙: 홈런/장타 기대값 최고, 헛스윙/삼진 리스크 최고. 반복 시 AI가 변화구로 카운터.
+- 정확 스윙: 컨택 안정성 높음. 단타/파울 많음. 장타 낮음. 가장 안전한 선택.
+- 밀어치기: 변화구(슬라이더/커브/체인지업)에 강함. 직구에 약함. 장타력 낮음.
+- 당겨치기: 직구(높낮이 무관)에 강함. 변화구 타이밍 실패 시 리스크 큼.
+- 번트: 2스트라이크 시 파울이 삼진 처리됨. 득점권 상황에서 전략적으로 유리.
+
+[투구 선택지 성향]
+- 높은 직구: 헛스윙 유도, 큰 스윙 대응에 불리. 낮은 공 예상 시 효과적.
+- 낮은 직구: 땅볼 유도. 타자 배트 아래로 통과. 번트 대응에 탁월.
+- 슬라이더: 당겨치기 카운터. 바깥쪽으로 빠지는 구질. 좌우 방향 분리.
+- 커브: 큰 스윙 카운터. 낙폭으로 타이밍 깨기. 카운트 여유 있을 때 유효.
+- 체인지업: 큰 스윙/당겨치기 카운터. 타이밍 완전 분리. 예측 불가 효과.
+
+[AI 로직 요약]
+- 공격 AI(수비 이닝): 사용자 최근 3~5회 투구 패턴 분석, 자주 던진 공 회피
+- 수비 AI(공격 이닝): 사용자 최근 3~5회 타격 패턴 분석, 반복 선택 카운터
+- 볼카운트 기반 가중치: 유리 카운트 → 유인구 비중↑, 불리 카운트 → 스트라이크 공↑
+- 점수 상황 반영: 뒤질 때 장타↑, 앞설 때 안정↑
+- 이닝 후반 압박 반영
+
+[밸런스 설계 요약]
+- 어떤 선택지도 항상 최선이 되지 않도록 25개 조합 확률 테이블 설계
+- AI 패턴 카운터로 반복 전략 약화
+- 카운트 상황 보정으로 볼카운트 심리전 유지
+- 운/전략/심리전이 공존하는 구조
+==============================================
+-->
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>⚾ 야구 심리전 - 1인용</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Noto+Sans+KR:wght@400;700;900&display=swap');
+
+  :root {
+    --bg: #0a0e1a;
+    --bg2: #111827;
+    --bg3: #1a2234;
+    --panel: #0d1525;
+    --border: #1e3a5f;
+    --accent: #00c8ff;
+    --accent2: #ff6b35;
+    --accent3: #ffd700;
+    --green: #00e676;
+    --red: #ff1744;
+    --text: #e8f0fe;
+    --text2: #7a9cc0;
+    --text3: #3d5a80;
+    --score-bg: #050c1a;
+    --inning-active: #00c8ff22;
+    --ball: #22c55e;
+    --strike: #ef4444;
+    --out: #f97316;
+    --base-empty: #1e3a5f44;
+    --base-on: #ffd700cc;
+    --font-display: 'Bebas Neue', 'Noto Sans KR', sans-serif;
+    --font-body: 'Noto Sans KR', sans-serif;
+    --shadow-glow: 0 0 20px #00c8ff44;
+    --shadow-red: 0 0 20px #ff174444;
+    --shadow-gold: 0 0 20px #ffd70044;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    min-height: 100vh;
+    overflow-x: hidden;
+    position: relative;
+  }
+
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(ellipse at 50% 0%, #00c8ff0a 0%, transparent 60%),
+                radial-gradient(ellipse at 100% 100%, #ff6b3508 0%, transparent 50%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* ============ SCREENS ============ */
+  .screen { display: none; position: relative; z-index: 1; }
+  .screen.active { display: block; }
+
+  /* ============ START SCREEN ============ */
+  #startScreen {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    text-align: center;
+  }
+  #startScreen.active { display: flex; }
+
+  .logo-wrap { margin-bottom: 20px; }
+  .logo-ball {
+    font-size: 80px;
+    display: block;
+    animation: ballSpin 8s linear infinite;
+    filter: drop-shadow(0 0 20px #ffd70077);
+  }
+  @keyframes ballSpin {
+    0%,100% { transform: rotate(-5deg) scale(1); }
+    50% { transform: rotate(5deg) scale(1.05); }
+  }
+
+  .logo-title {
+    font-family: var(--font-display);
+    font-size: clamp(48px, 10vw, 96px);
+    letter-spacing: 6px;
+    background: linear-gradient(135deg, #00c8ff, #ffd700, #ff6b35);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    line-height: 1;
+    text-shadow: none;
+    filter: drop-shadow(0 0 30px #00c8ff44);
+  }
+
+  .logo-sub {
+    font-size: 14px;
+    color: var(--text2);
+    letter-spacing: 3px;
+    margin-top: 8px;
+    text-transform: uppercase;
+  }
+
+  .inning-select {
+    margin: 40px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+  .inning-label {
+    font-size: 16px;
+    color: var(--text2);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+  .inning-btns {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .inning-btn {
+    width: 100px;
+    height: 100px;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--text);
+    font-family: var(--font-display);
+    font-size: 36px;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    position: relative;
+    overflow: hidden;
+  }
+  .inning-btn span { font-family: var(--font-body); font-size: 11px; color: var(--text2); }
+  .inning-btn:hover, .inning-btn.selected {
+    border-color: var(--accent);
+    background: var(--inning-active);
+    color: var(--accent);
+    box-shadow: var(--shadow-glow);
+  }
+  .inning-btn.selected::after {
+    content: '✓';
+    position: absolute;
+    top: 4px; right: 8px;
+    font-size: 14px;
+    color: var(--accent);
+  }
+
+  .start-btn {
+    padding: 16px 60px;
+    border: none;
+    border-radius: 8px;
+    background: linear-gradient(135deg, #00c8ff, #0077ff);
+    color: #fff;
+    font-family: var(--font-display);
+    font-size: 28px;
+    letter-spacing: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+    box-shadow: var(--shadow-glow);
+  }
+  .start-btn:hover { transform: scale(1.04); box-shadow: 0 0 40px #00c8ff66; }
+
+  .team-setup {
+    margin: 20px 0;
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .team-input-wrap { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+  .team-input-wrap label { font-size: 12px; color: var(--text2); letter-spacing: 2px; }
+  .team-input {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 16px;
+    padding: 8px 16px;
+    text-align: center;
+    width: 160px;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .team-input:focus { border-color: var(--accent); }
+  .vs-text { font-family: var(--font-display); font-size: 24px; color: var(--accent2); margin-top: 16px; }
+
+  /* ============ GAME SCREEN ============ */
+  #gameScreen {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 16px;
+    min-height: 100vh;
+  }
+  #gameScreen.active { display: block; }
+
+  /* TOP BAR */
+  .top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .inning-display {
+    font-family: var(--font-display);
+    font-size: 22px;
+    color: var(--accent);
+    letter-spacing: 2px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .half-badge {
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 20px;
+    border: 1px solid;
+    letter-spacing: 1px;
+    font-family: var(--font-body);
+    font-weight: 700;
+  }
+  .half-badge.top { border-color: var(--accent2); color: var(--accent2); }
+  .half-badge.bot { border-color: var(--green); color: var(--green); }
+
+  .top-btns { display: flex; gap: 8px; }
+  .mini-btn {
+    padding: 6px 14px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text2);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: var(--font-body);
+  }
+  .mini-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .mini-btn.active { border-color: var(--accent3); color: var(--accent3); background: #ffd70011; }
+
+  /* SCOREBOARD */
+  .scoreboard {
+    background: var(--score-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 12px;
+    box-shadow: 0 4px 30px #00000066;
+  }
+  .sb-header {
+    display: grid;
+    background: #0b1526;
+    border-bottom: 1px solid var(--border);
+  }
+  .sb-row {
+    display: grid;
+    border-bottom: 1px solid #0d1e33;
+    min-height: 42px;
+    align-items: center;
+  }
+  .sb-row:last-child { border-bottom: none; }
+  .sb-cell {
+    text-align: center;
+    font-size: 13px;
+    padding: 8px 4px;
+    font-family: var(--font-body);
+    font-weight: 700;
+    border-right: 1px solid #0d1e33;
+  }
+  .sb-cell:last-child { border-right: none; }
+  .sb-cell.team-name {
+    text-align: left;
+    padding-left: 16px;
+    font-size: 14px;
+    font-weight: 900;
+    min-width: 100px;
+  }
+  .sb-cell.total {
+    font-family: var(--font-display);
+    font-size: 22px;
+    color: var(--accent3);
+    min-width: 50px;
+  }
+  .sb-cell.header {
+    font-size: 11px;
+    color: var(--text3);
+    font-weight: 400;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+  .sb-cell.current-inning { background: #00c8ff11; color: var(--accent); }
+  .sb-cell.scored { color: var(--accent3); }
+  .sb-cell.player-team { color: var(--green); }
+  .sb-cell.ai-team { color: var(--accent2); }
+
+  /* COUNT + BASES */
+  .game-status {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 12px;
+    margin-bottom: 12px;
+    align-items: start;
+  }
+
+  .count-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .count-title {
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+  .count-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .count-row:last-child { margin-bottom: 0; }
+  .count-label { font-size: 11px; color: var(--text2); width: 50px; }
+  .count-dots { display: flex; gap: 6px; }
+  .dot {
+    width: 16px; height: 16px;
+    border-radius: 50%;
+    border: 2px solid;
+    transition: all 0.2s;
+  }
+  .dot.ball { border-color: var(--ball); }
+  .dot.ball.on { background: var(--ball); box-shadow: 0 0 8px var(--ball); }
+  .dot.strike { border-color: var(--strike); }
+  .dot.strike.on { background: var(--strike); box-shadow: 0 0 8px var(--strike); }
+  .dot.out { border-color: var(--out); }
+  .dot.out.on { background: var(--out); box-shadow: 0 0 8px var(--out); }
+
+  /* BASES DIAMOND */
+  .bases-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    min-width: 140px;
+  }
+  .bases-title {
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+  .diamond {
+    position: relative;
+    width: 90px;
+    height: 90px;
+  }
+  .base {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    transform: rotate(45deg);
+    border: 2px solid var(--base-empty);
+    background: transparent;
+    transition: all 0.3s;
+  }
+  .base.on {
+    border-color: var(--base-on);
+    background: var(--base-on);
+    box-shadow: 0 0 12px var(--base-on);
+  }
+  /* 2루 = 상단 중앙 */
+  .base.second { top: 2px; left: 34px; }
+  /* 3루 = 좌측 */
+  .base.third  { top: 34px; left: 2px; }
+  /* 1루 = 우측 */
+  .base.first  { top: 34px; left: 66px; }
+  /* 홈 = 하단 */
+  .base.home   { bottom: 2px; left: 34px; border-color: #ffffff22; background: transparent; }
+
+  /* SITUATION PANEL */
+  .situation-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .sit-title {
+    font-size: 10px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+  .sit-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    font-size: 12px;
+  }
+  .sit-key { color: var(--text3); }
+  .sit-val { color: var(--text); font-weight: 700; }
+
+  /* PITCHER / BATTER INFO */
+  .matchup-bar {
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 16px;
+    margin-bottom: 12px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .matchup-team {
+    font-size: 13px;
+    color: var(--text2);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .matchup-role {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-weight: 700;
+  }
+  .matchup-role.pitcher { background: #00c8ff22; color: var(--accent); border: 1px solid var(--accent); }
+  .matchup-role.batter  { background: #ff6b3522; color: var(--accent2); border: 1px solid var(--accent2); }
+  .matchup-arrow { font-size: 20px; color: var(--text3); }
+
+  /* CONTROLS */
+  .controls-section {
+    margin-bottom: 12px;
+  }
+  .controls-label {
+    font-size: 11px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .controls-label::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  .action-btns {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+  }
+  @media (max-width: 600px) {
+    .action-btns { grid-template-columns: repeat(3, 1fr); }
+    .game-status { grid-template-columns: 1fr 1fr; }
+    .game-status .situation-panel { grid-column: 1/-1; }
+  }
+
+  .action-btn {
+    padding: 12px 8px;
+    border-radius: 10px;
+    border: 2px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    position: relative;
+    overflow: hidden;
+  }
+  .action-btn .btn-icon { font-size: 22px; }
+  .action-btn .btn-desc { font-size: 10px; color: var(--text3); }
+  .action-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: #00c8ff11;
+    color: var(--accent);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-glow);
+  }
+  .action-btn.pitch-btn:hover:not(:disabled) {
+    border-color: var(--accent2);
+    background: #ff6b3511;
+    color: var(--accent2);
+    box-shadow: var(--shadow-red);
+  }
+  .action-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+  .action-btn.flash {
+    animation: btnFlash 0.4s ease;
+  }
+  @keyframes btnFlash {
+    0% { transform: scale(1); }
+    50% { transform: scale(0.95); background: #00c8ff33; }
+    100% { transform: scale(1); }
+  }
+
+  /* LOG */
+  .log-section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 12px;
+    overflow: hidden;
+  }
+  .log-header {
+    padding: 10px 16px;
+    background: var(--bg3);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text3);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .log-body {
+    height: 180px;
+    overflow-y: auto;
+    padding: 12px 16px;
+    scroll-behavior: smooth;
+  }
+  .log-body::-webkit-scrollbar { width: 4px; }
+  .log-body::-webkit-scrollbar-track { background: transparent; }
+  .log-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .log-entry {
+    padding: 5px 0;
+    border-bottom: 1px solid #0d1e3344;
+    font-size: 13px;
+    line-height: 1.5;
+    animation: logSlide 0.3s ease;
+  }
+  @keyframes logSlide {
+    from { opacity: 0; transform: translateX(-10px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  .log-entry:last-child { border-bottom: none; }
+  .log-entry.result-hit { color: var(--accent3); }
+  .log-entry.result-hr { color: #ff6b35; font-weight: 900; }
+  .log-entry.result-out { color: var(--text3); }
+  .log-entry.result-strike { color: var(--strike); }
+  .log-entry.result-ball { color: var(--ball); }
+  .log-entry.result-special { color: var(--accent); font-weight: 700; }
+  .log-entry.result-run { color: var(--accent3); font-weight: 900; }
+  .log-entry.inning-sep {
+    color: var(--text3);
+    font-size: 11px;
+    text-align: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+    letter-spacing: 2px;
+  }
+
+  /* DEBUG PANEL */
+  .debug-panel {
+    background: #050c15;
+    border: 1px solid #1a3a2a;
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 12px;
+    font-family: monospace;
+    font-size: 11px;
+    color: #4ade80;
+    display: none;
+  }
+  .debug-panel.visible { display: block; }
+  .debug-title { color: #22c55e; margin-bottom: 8px; font-size: 13px; }
+  .debug-row { margin-bottom: 4px; color: #86efac; }
+  .debug-row span { color: #4ade80; }
+
+  /* PROB MODAL */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: #000000cc;
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .modal-overlay.visible { display: flex; }
+  .modal-box {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    max-width: 900px;
+    width: 100%;
+    max-height: 90vh;
+    overflow-y: auto;
+    padding: 24px;
+    position: relative;
+  }
+  .modal-box::-webkit-scrollbar { width: 6px; }
+  .modal-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .modal-title {
+    font-family: var(--font-display);
+    font-size: 28px;
+    color: var(--accent);
+    letter-spacing: 3px;
+    margin-bottom: 6px;
+  }
+  .modal-sub { font-size: 12px; color: var(--text2); margin-bottom: 20px; }
+  .modal-close {
+    position: absolute;
+    top: 16px; right: 16px;
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text2);
+    width: 32px; height: 32px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+  }
+  .modal-close:hover { border-color: var(--red); color: var(--red); }
+
+  .prob-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  .prob-table th, .prob-table td {
+    border: 1px solid var(--border);
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .prob-table th {
+    background: var(--bg3);
+    color: var(--text2);
+    font-size: 10px;
+    letter-spacing: 1px;
+  }
+  .prob-table th.row-header { background: #0d1e33; text-align: left; padding-left: 10px; }
+  .prob-table td { cursor: pointer; transition: background 0.2s; }
+  .prob-table td:hover { background: #00c8ff11; }
+  .prob-table td .cell-hr { color: #ff6b35; font-weight: 700; }
+  .prob-table td .cell-hit { color: var(--accent3); }
+  .prob-table td .cell-out { color: var(--text3); }
+  .prob-table td .cell-k   { color: var(--strike); }
+
+  .cell-detail {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 16px;
+    font-size: 12px;
+    display: none;
+  }
+  .cell-detail.visible { display: block; }
+  .cell-detail-title { color: var(--accent); font-weight: 700; margin-bottom: 8px; }
+  .cell-detail-row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid #0d1e3344; }
+  .cell-detail-prob { color: var(--accent3); font-weight: 700; }
+
+  /* ANIMATION OVERLAY */
+  .anim-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    pointer-events: none;
+    align-items: center;
+    justify-content: center;
+  }
+  .anim-overlay.show { display: flex; }
+  .anim-text {
+    font-family: var(--font-display);
+    font-size: clamp(40px, 12vw, 100px);
+    letter-spacing: 8px;
+    text-align: center;
+    text-shadow: 0 0 40px currentColor;
+    animation: animPop 0.8s ease forwards;
+  }
+  @keyframes animPop {
+    0%   { transform: scale(0.3) rotate(-10deg); opacity: 0; }
+    50%  { transform: scale(1.2) rotate(2deg); opacity: 1; }
+    80%  { transform: scale(1) rotate(0); opacity: 1; }
+    100% { transform: scale(1.1); opacity: 0; }
+  }
+  .shake { animation: shake 0.4s ease; }
+  @keyframes shake {
+    0%,100% { transform: translateX(0); }
+    20%,60% { transform: translateX(-8px); }
+    40%,80% { transform: translateX(8px); }
+  }
+
+  /* END SCREEN */
+  #endScreen {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    text-align: center;
+  }
+  #endScreen.active { display: flex; }
+  .end-result {
+    font-family: var(--font-display);
+    font-size: clamp(40px, 12vw, 90px);
+    letter-spacing: 8px;
+    margin-bottom: 10px;
+  }
+  .end-result.win { color: var(--accent3); filter: drop-shadow(0 0 30px #ffd70066); }
+  .end-result.lose { color: var(--red); filter: drop-shadow(0 0 30px #ff174466); }
+  .end-result.draw { color: var(--accent); filter: drop-shadow(0 0 30px #00c8ff66); }
+  .end-score {
+    font-family: var(--font-display);
+    font-size: 48px;
+    color: var(--text);
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+  .end-score .score-p { color: var(--green); }
+  .end-score .score-sep { color: var(--text3); font-size: 32px; }
+  .end-score .score-a { color: var(--accent2); }
+  .end-stats {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    margin: 20px 0;
+    min-width: 280px;
+    text-align: left;
+  }
+  .end-stats-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 0;
+    border-bottom: 1px solid #0d1e3344;
+    font-size: 13px;
+  }
+  .end-stats-row:last-child { border-bottom: none; }
+  .end-stats-key { color: var(--text2); }
+  .end-stats-val { font-weight: 700; color: var(--text); }
+  .restart-btn {
+    padding: 14px 50px;
+    border: 2px solid var(--accent);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--accent);
+    font-family: var(--font-display);
+    font-size: 24px;
+    letter-spacing: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+    margin-top: 16px;
+  }
+  .restart-btn:hover { background: var(--inning-active); box-shadow: var(--shadow-glow); }
+
+  /* WAITING */
+  .waiting-indicator {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text2);
+    padding: 10px 0;
+    display: none;
+  }
+  .waiting-indicator.visible { display: flex; }
+  .spin {
+    width: 16px; height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* PATTERN BAR */
+  .pattern-bar {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pattern-title { font-size: 10px; color: var(--text3); letter-spacing: 2px; text-transform: uppercase; }
+  .pattern-chip {
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    color: var(--text2);
+  }
+  .pattern-chip.hot { border-color: var(--accent3); color: var(--accent3); }
+
+  /* SCORE FLASH */
+  @keyframes scoreFlash {
+    0%   { transform: scale(1); }
+    30%  { transform: scale(1.3); color: #ffd700; }
+    100% { transform: scale(1); }
+  }
+  .score-animate { animation: scoreFlash 0.5s ease; }
+
+  /* UTIL */
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- ========== ANIMATION OVERLAY ========== -->
+<div class="anim-overlay" id="animOverlay">
+  <div class="anim-text" id="animText"></div>
+</div>
+
+<!-- ========== START SCREEN ========== -->
+<div class="screen active" id="startScreen">
+  <div class="logo-wrap">
+    <span class="logo-ball">⚾</span>
+    <div class="logo-title">야구 심리전</div>
+    <div class="logo-sub">Baseball Mind Game · 1P vs AI</div>
+  </div>
+
+  <div class="team-setup">
+    <div class="team-input-wrap">
+      <label>나의 팀 이름</label>
+      <input type="text" class="team-input" id="playerTeamName" value="홈팀" maxlength="10">
+    </div>
+    <div class="vs-text">VS</div>
+    <div class="team-input-wrap">
+      <label>AI 팀 이름</label>
+      <input type="text" class="team-input" id="aiTeamName" value="원정팀" maxlength="10">
+    </div>
+  </div>
+
+  <div class="inning-select">
+    <div class="inning-label">이닝 수 선택</div>
+    <div class="inning-btns">
+      <button class="inning-btn" data-inning="3" onclick="selectInning(3)">
+        3<span>이닝</span>
+      </button>
+      <button class="inning-btn selected" data-inning="6" onclick="selectInning(6)">
+        6<span>이닝</span>
+      </button>
+      <button class="inning-btn" data-inning="9" onclick="selectInning(9)">
+        9<span>이닝</span>
+      </button>
+    </div>
+  </div>
+
+  <button class="start-btn" onclick="startGame()">▶ 시작</button>
+</div>
+
+<!-- ========== GAME SCREEN ========== -->
+<div class="screen" id="gameScreen">
+  <div class="top-bar">
+    <div class="inning-display">
+      <span id="inningText">1회</span>
+      <span class="half-badge top" id="halfBadge">초 (공격)</span>
+    </div>
+    <div class="top-btns">
+      <button class="mini-btn" id="probBtn" onclick="toggleProbModal()">📊 확률표</button>
+      <button class="mini-btn" id="debugBtn" onclick="toggleDebug()">🔧 디버그</button>
+    </div>
+  </div>
+
+  <!-- SCOREBOARD -->
+  <div class="scoreboard">
+    <div class="sb-header sb-row" id="sbHeader"></div>
+    <div class="sb-row" id="sbPlayerRow"></div>
+    <div class="sb-row" id="sbAiRow"></div>
+  </div>
+
+  <!-- COUNT + BASES + SITUATION -->
+  <div class="game-status">
+    <div class="count-panel">
+      <div class="count-title">카운트</div>
+      <div class="count-row">
+        <span class="count-label">볼</span>
+        <div class="count-dots" id="ballDots"></div>
+      </div>
+      <div class="count-row">
+        <span class="count-label">스트라이크</span>
+        <div class="count-dots" id="strikeDots"></div>
+      </div>
+      <div class="count-row">
+        <span class="count-label">아웃</span>
+        <div class="count-dots" id="outDots"></div>
+      </div>
+    </div>
+
+    <div class="bases-panel">
+      <div class="bases-title">주자</div>
+      <div class="diamond">
+        <div class="base second" id="base2"></div>
+        <div class="base third"  id="base3"></div>
+        <div class="base first"  id="base1"></div>
+        <div class="base home"></div>
+      </div>
+    </div>
+
+    <div class="situation-panel">
+      <div class="sit-title">상황</div>
+      <div class="sit-row"><span class="sit-key">아웃</span><span class="sit-val" id="sitOut">0 아웃</span></div>
+      <div class="sit-row"><span class="sit-key">주자</span><span class="sit-val" id="sitRunners">없음</span></div>
+      <div class="sit-row"><span class="sit-key">점수차</span><span class="sit-val" id="sitScoreDiff">동점</span></div>
+      <div class="sit-row"><span class="sit-key">역할</span><span class="sit-val" id="sitRole">타자</span></div>
+    </div>
+  </div>
+
+  <!-- MATCHUP BAR -->
+  <div class="matchup-bar" id="matchupBar">
+    <div class="matchup-team">
+      <span class="matchup-role pitcher" id="pitcherLabel">투수</span>
+      <span id="pitcherTeam">—</span>
+    </div>
+    <div class="matchup-arrow">⚡</div>
+    <div class="matchup-team">
+      <span class="matchup-role batter" id="batterLabel">타자</span>
+      <span id="batterTeam">—</span>
+    </div>
+  </div>
+
+  <!-- PATTERN BAR -->
+  <div class="pattern-bar" id="patternBar">
+    <span class="pattern-title">패턴</span>
+    <span id="patternChips">분석 중...</span>
+  </div>
+
+  <!-- CONTROLS -->
+  <div class="controls-section">
+    <div class="controls-label" id="controlsLabel">타격 선택</div>
+    <div class="action-btns" id="actionBtns"></div>
+    <div class="waiting-indicator" id="waitingIndicator">
+      <div class="spin"></div>
+      <span id="waitingText">AI가 투구를 선택하고 있습니다...</span>
+    </div>
+  </div>
+
+  <!-- DEBUG -->
+  <div class="debug-panel" id="debugPanel">
+    <div class="debug-title">🔧 DEBUG MODE</div>
+    <div id="debugContent"></div>
+  </div>
+
+  <!-- LOG -->
+  <div class="log-section">
+    <div class="log-header">
+      <span>경기 로그</span>
+      <span id="logCount" style="color:var(--text3)">0</span>
+    </div>
+    <div class="log-body" id="logBody"></div>
+  </div>
+</div>
+
+<!-- ========== END SCREEN ========== -->
+<div class="screen" id="endScreen">
+  <div class="end-result" id="endResultText">승리!</div>
+  <div class="end-score">
+    <span class="score-p" id="endScoreP">0</span>
+    <span class="score-sep">:</span>
+    <span class="score-a" id="endScoreA">0</span>
+  </div>
+  <div class="end-stats" id="endStats"></div>
+  <button class="restart-btn" onclick="restartGame()">↺ 다시 시작</button>
+</div>
+
+<!-- ========== PROB MODAL ========== -->
+<div class="modal-overlay" id="probModal">
+  <div class="modal-box">
+    <button class="modal-close" onclick="toggleProbModal()">✕</button>
+    <div class="modal-title">확률 매트릭스</div>
+    <div class="modal-sub">셀을 클릭하면 상세 확률을 볼 수 있습니다 · 행: 타격 선택 | 열: 투구 선택</div>
+    <div id="probTableWrap"></div>
+    <div class="cell-detail" id="cellDetail"></div>
+  </div>
+</div>
+
+<script>
+// ==============================================
+// 게임 상수 및 데이터 정의
+// ==============================================
+
+const BATTING_OPTIONS = [
+  { id: 'swing_big',     label: '큰 스윙',    icon: '💥', desc: '홈런/장타, 삼진 리스크' },
+  { id: 'swing_acc',     label: '정확 스윙',  icon: '🎯', desc: '안정적 컨택, 낮은 폭발력' },
+  { id: 'swing_push',    label: '밀어치기',   icon: '➡️', desc: '변화구에 강, 장타 약' },
+  { id: 'swing_pull',    label: '당겨치기',   icon: '⬅️', desc: '직구에 강, 변화구에 약' },
+  { id: 'bunt',          label: '번트',        icon: '🏃', desc: '전략 상황, 2스트 위험' }
+];
+
+const PITCH_OPTIONS = [
+  { id: 'fastball_hi',  label: '높은 직구',  icon: '🔥', desc: '헛스윙 유도, 고속' },
+  { id: 'fastball_lo',  label: '낮은 직구',  icon: '🎳', desc: '땅볼 유도, 번트 대응' },
+  { id: 'slider',       label: '슬라이더',   icon: '🌀', desc: '당겨치기 카운터' },
+  { id: 'curve',        label: '커브',        icon: '🌙', desc: '큰 스윙 카운터, 낙폭' },
+  { id: 'changeup',     label: '체인지업',   icon: '💨', desc: '타이밍 붕괴 구질' }
+];
+
+// ==============================================
+// 25개 조합 확률 테이블
+// 형식: [결과, 확률][]
+// 결과 목록: ball, strike_swing, strike_called, foul,
+//            groundout, flyout, single, double, triple, homerun,
+//            bunt_success, bunt_fail, dp, walk
+// 확률 합계 = 100
+// ==============================================
+
+const OUTCOME_TABLE = {
+  // 큰 스윙 (swing_big)
+  'swing_big:fastball_hi': [
+    ['strike_swing', 32], ['homerun', 14], ['double', 10], ['triple', 5],
+    ['single', 9], ['foul', 12], ['flyout', 12], ['groundout', 6]
+  ],
+  'swing_big:fastball_lo': [
+    ['strike_swing', 28], ['groundout', 22], ['foul', 14], ['single', 10],
+    ['double', 8], ['flyout', 8], ['homerun', 6], ['ball', 4]
+  ],
+  'swing_big:slider': [
+    ['strike_swing', 38], ['foul', 16], ['ball', 14], ['groundout', 12],
+    ['single', 8], ['flyout', 8], ['double', 4]
+  ],
+  'swing_big:curve': [
+    ['strike_swing', 40], ['ball', 18], ['foul', 14], ['groundout', 10],
+    ['flyout', 8], ['single', 6], ['double', 4]
+  ],
+  'swing_big:changeup': [
+    ['strike_swing', 42], ['ball', 16], ['foul', 14], ['groundout', 12],
+    ['flyout', 8], ['single', 6], ['double', 2]
+  ],
+
+  // 정확 스윙 (swing_acc)
+  'swing_acc:fastball_hi': [
+    ['single', 22], ['foul', 20], ['strike_swing', 16], ['flyout', 18],
+    ['double', 8], ['groundout', 10], ['ball', 6]
+  ],
+  'swing_acc:fastball_lo': [
+    ['single', 24], ['groundout', 22], ['foul', 18], ['ball', 8],
+    ['double', 10], ['flyout', 10], ['strike_swing', 8]
+  ],
+  'swing_acc:slider': [
+    ['foul', 22], ['single', 18], ['ball', 16], ['strike_swing', 16],
+    ['groundout', 14], ['flyout', 10], ['double', 4]
+  ],
+  'swing_acc:curve': [
+    ['foul', 24], ['ball', 18], ['single', 16], ['strike_swing', 16],
+    ['flyout', 14], ['groundout', 8], ['double', 4]
+  ],
+  'swing_acc:changeup': [
+    ['foul', 22], ['ball', 16], ['single', 18], ['strike_swing', 20],
+    ['groundout', 12], ['flyout', 8], ['double', 4]
+  ],
+
+  // 밀어치기 (swing_push)
+  'swing_push:fastball_hi': [
+    ['foul', 24], ['groundout', 18], ['ball', 14], ['single', 16],
+    ['strike_swing', 16], ['flyout', 8], ['double', 4]
+  ],
+  'swing_push:fastball_lo': [
+    ['groundout', 28], ['foul', 18], ['ball', 10], ['single', 20],
+    ['strike_swing', 12], ['flyout', 8], ['double', 4]
+  ],
+  'swing_push:slider': [
+    ['single', 26], ['double', 12], ['foul', 18], ['ball', 14],
+    ['groundout', 16], ['flyout', 8], ['strike_swing', 6]
+  ],
+  'swing_push:curve': [
+    ['single', 24], ['double', 10], ['foul', 18], ['ball', 18],
+    ['groundout', 14], ['flyout', 8], ['strike_swing', 8]
+  ],
+  'swing_push:changeup': [
+    ['single', 20], ['foul', 20], ['ball', 18], ['groundout', 16],
+    ['flyout', 12], ['double', 8], ['strike_swing', 6]
+  ],
+
+  // 당겨치기 (swing_pull)
+  'swing_pull:fastball_hi': [
+    ['homerun', 16], ['double', 14], ['single', 12], ['foul', 16],
+    ['flyout', 18], ['groundout', 14], ['strike_swing', 10]
+  ],
+  'swing_pull:fastball_lo': [
+    ['homerun', 14], ['double', 12], ['single', 14], ['groundout', 20],
+    ['foul', 16], ['flyout', 12], ['strike_swing', 12]
+  ],
+  'swing_pull:slider': [
+    ['strike_swing', 34], ['ball', 20], ['foul', 18], ['groundout', 16],
+    ['single', 8], ['flyout', 4]
+  ],
+  'swing_pull:curve': [
+    ['strike_swing', 38], ['ball', 22], ['foul', 16], ['groundout', 12],
+    ['flyout', 8], ['single', 4]
+  ],
+  'swing_pull:changeup': [
+    ['strike_swing', 42], ['ball', 20], ['foul', 16], ['groundout', 12],
+    ['flyout', 6], ['single', 4]
+  ],
+
+  // 번트 (bunt)
+  'bunt:fastball_hi': [
+    ['bunt_fail', 36], ['strike_called', 26], ['bunt_success', 20],
+    ['foul', 12], ['ball', 6]
+  ],
+  'bunt:fastball_lo': [
+    ['bunt_success', 36], ['groundout', 24], ['bunt_fail', 20],
+    ['foul', 12], ['ball', 8]
+  ],
+  'bunt:slider': [
+    ['bunt_fail', 32], ['ball', 24], ['foul', 20], ['bunt_success', 14],
+    ['strike_called', 10]
+  ],
+  'bunt:curve': [
+    ['ball', 30], ['bunt_fail', 28], ['foul', 20], ['bunt_success', 14],
+    ['strike_called', 8]
+  ],
+  'bunt:changeup': [
+    ['bunt_fail', 38], ['ball', 20], ['foul', 20], ['bunt_success', 14],
+    ['strike_called', 8]
+  ]
+};
+
+// ==============================================
+// 게임 상태
+// ==============================================
+
+let G = {}; // 게임 상태 전체
+
+function createGameState(totalInnings, playerName, aiName) {
+  const scores = {
+    player: new Array(totalInnings * 2).fill(null),
+    ai: new Array(totalInnings * 2).fill(null)
+  };
+  return {
+    totalInnings,
+    playerName,
+    aiName,
+    inning: 1,
+    halfInning: 0, // 0=초(플레이어공격), 1=말(AI공격)
+    outs: 0,
+    balls: 0,
+    strikes: 0,
+    bases: [false, false, false], // 1루, 2루, 3루
+    scores: { player: 0, ai: 0 },
+    inningScores: scores, // [초, 말, 초, 말, ...]
+    phase: 'batting', // batting | pitching | auto | ended
+    gameActive: false,
+    debugMode: false,
+    playerPattern: { batting: [], pitching: [] },
+    aiPattern:    { batting: [], pitching: [] },
+    stats: {
+      playerHits: 0, playerHR: 0, playerK: 0,
+      aiHits: 0, aiHR: 0, aiK: 0
+    },
+    logEntries: [],
+    currentHalfInningRuns: 0,
+    lastBattingChoice: null,
+    lastPitchChoice: null
+  };
+}
+
+// ==============================================
+// 이닝 선택 / 시작
+// ==============================================
+
+let selectedInnings = 6;
+
+function selectInning(n) {
+  selectedInnings = n;
+  document.querySelectorAll('.inning-btn').forEach(b => {
+    b.classList.toggle('selected', parseInt(b.dataset.inning) === n);
+  });
+}
+
+function startGame() {
+  const pName = document.getElementById('playerTeamName').value.trim() || '홈팀';
+  const aName = document.getElementById('aiTeamName').value.trim() || '원정팀';
+  G = createGameState(selectedInnings, pName, aName);
+  G.gameActive = true;
+  showScreen('gameScreen');
+  initGame();
+}
+
+function restartGame() {
+  showScreen('startScreen');
+}
+
+function showScreen(id) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+// ==============================================
+// 초기화 및 이닝 시작
+// ==============================================
+
+function initGame() {
+  buildScoreboard();
+  renderScoreboard();
+  renderCount();
+  renderBases();
+  renderSituation();
+  renderPattern();
+  clearLog();
+  addLog('⚾ 경기 시작! ' + G.playerName + ' vs ' + G.aiName, 'result-special');
+  startHalfInning();
+}
+
+function startHalfInning() {
+  G.outs = 0;
+  G.balls = 0;
+  G.strikes = 0;
+  G.bases = [false, false, false];
+  G.currentHalfInningRuns = 0;
+
+  const halfIdx = (G.inning - 1) * 2 + G.halfInning;
+  G.inningScores.player[halfIdx] = 0;
+  G.inningScores.ai[halfIdx] = 0;
+
+  const isPlayerAttack = G.halfInning === 0;
+  const inningStr = G.inning + '회 ' + (isPlayerAttack ? '초' : '말');
+  addLog('━━━ ' + inningStr + ' ━━━', 'inning-sep');
+
+  updateInningDisplay();
+  renderCount();
+  renderBases();
+  renderSituation();
+
+  startAtBat();
+}
+
+function startAtBat() {
+  G.balls = 0;
+  G.strikes = 0;
+
+  renderCount();
+  renderBases();
+  renderSituation();
+
+  const isPlayerAttack = G.halfInning === 0;
+  if (isPlayerAttack) {
+    // 사용자가 타자
+    G.phase = 'batting';
+    renderControls();
+    renderMatchup(false);
+  } else {
+    // 사용자가 투수
+    G.phase = 'pitching';
+    renderControls();
+    renderMatchup(true);
+  }
+  renderPattern();
+}
+
+// ==============================================
+// 컨트롤 렌더링
+// ==============================================
+
+function renderControls() {
+  const btns = document.getElementById('actionBtns');
+  const label = document.getElementById('controlsLabel');
+  btns.innerHTML = '';
+
+  if (G.phase === 'batting') {
+    label.textContent = '타격 선택 ─ 어떻게 칩니까?';
+    BATTING_OPTIONS.forEach(opt => {
+      const b = document.createElement('button');
+      b.className = 'action-btn';
+      b.innerHTML = `<span class="btn-icon">${opt.icon}</span>${opt.label}<span class="btn-desc">${opt.desc}</span>`;
+      b.onclick = () => onBattingChoice(opt.id);
+      btns.appendChild(b);
+    });
+  } else if (G.phase === 'pitching') {
+    label.textContent = '투구 선택 ─ 어떤 공을 던집니까?';
+    PITCH_OPTIONS.forEach(opt => {
+      const b = document.createElement('button');
+      b.className = 'action-btn pitch-btn';
+      b.innerHTML = `<span class="btn-icon">${opt.icon}</span>${opt.label}<span class="btn-desc">${opt.desc}</span>`;
+      b.onclick = () => onPitchingChoice(opt.id);
+      btns.appendChild(b);
+    });
+  } else {
+    label.textContent = '처리 중...';
+  }
+}
+
+function disableControls() {
+  document.querySelectorAll('.action-btn').forEach(b => b.disabled = true);
+}
+
+function renderMatchup(playerIsPitcher) {
+  document.getElementById('pitcherTeam').textContent = playerIsPitcher ? G.playerName : G.aiName;
+  document.getElementById('batterTeam').textContent = playerIsPitcher ? G.aiName : G.playerName;
+}
+
+// ==============================================
+// 사용자 선택 처리
+// ==============================================
+
+function onBattingChoice(battingId) {
+  if (G.phase !== 'batting') return;
+  disableControls();
+  G.phase = 'resolving';
+  G.lastBattingChoice = battingId;
+  updatePattern(G.playerPattern.batting, battingId);
+
+  // AI 투구 선택
+  const pitchId = getAiPitchChoice();
+  G.lastPitchChoice = pitchId;
+  updatePattern(G.aiPattern.pitching, pitchId);
+
+  // 결과 계산
+  const battOpt = BATTING_OPTIONS.find(o => o.id === battingId);
+  const pitchOpt = PITCH_OPTIONS.find(o => o.id === pitchId);
+  addLog(`→ ${battOpt.label} vs ${pitchOpt.label}`, 'result-ball');
+
+  if (G.debugMode) renderDebug(battingId, pitchId, true);
+
+  setTimeout(() => {
+    resolveAtBatPitch(battingId, pitchId);
+  }, 400);
+}
+
+function onPitchingChoice(pitchId) {
+  if (G.phase !== 'pitching') return;
+  disableControls();
+  G.phase = 'resolving';
+  G.lastPitchChoice = pitchId;
+  updatePattern(G.playerPattern.pitching, pitchId);
+
+  // AI 타격 선택
+  const battingId = getAiBattingChoice();
+  G.lastBattingChoice = battingId;
+  updatePattern(G.aiPattern.batting, battingId);
+
+  const battOpt = BATTING_OPTIONS.find(o => o.id === battingId);
+  const pitchOpt = PITCH_OPTIONS.find(o => o.id === pitchId);
+  addLog(`→ AI ${battOpt.label} vs ${pitchOpt.label}`, 'result-ball');
+
+  if (G.debugMode) renderDebug(battingId, pitchId, false);
+
+  setTimeout(() => {
+    resolveAtBatPitch(battingId, pitchId);
+  }, 400);
+}
+
+// ==============================================
+// AI 의사결정 - 투구 선택
+// ==============================================
+
+function getAiPitchChoice() {
+  const weights = { fastball_hi: 20, fastball_lo: 20, slider: 20, curve: 20, changeup: 20 };
+
+  // 볼카운트 기반 조정
+  const bc = G.balls, sc = G.strikes;
+  if (sc >= 2) { // 타자 불리 → 유인구
+    weights.slider   += 15;
+    weights.curve    += 12;
+    weights.changeup += 10;
+    weights.fastball_hi -= 10;
+    weights.fastball_lo -= 10;
+  }
+  if (bc >= 3) { // 투수 불리 → 스트라이크
+    weights.fastball_hi += 20;
+    weights.fastball_lo += 15;
+    weights.slider  -= 10;
+    weights.curve   -= 12;
+    weights.changeup -= 8;
+  }
+  if (bc === 0 && sc === 0) {
+    weights.fastball_hi += 5;
+  }
+
+  // 주자/아웃 상황
+  if (G.outs === 2 && (G.bases[0] || G.bases[1] || G.bases[2])) {
+    weights.slider += 8;
+    weights.changeup += 8;
+  }
+
+  // 점수 상황
+  const diff = G.scores.ai - G.scores.player;
+  if (diff < -2) { // 많이 뒤지는 상황 → 삼진 유도
+    weights.curve += 10;
+    weights.changeup += 10;
+  }
+
+  // 사용자 타격 패턴 카운터
+  const pBat = G.playerPattern.batting.slice(-5);
+  const bigCount = pBat.filter(x => x === 'swing_big').length;
+  const pullCount = pBat.filter(x => x === 'swing_pull').length;
+  const buntCount = pBat.filter(x => x === 'bunt').length;
+  const pushCount = pBat.filter(x => x === 'swing_push').length;
+
+  if (bigCount >= 2) { weights.curve += 15; weights.changeup += 12; }
+  if (pullCount >= 2) { weights.slider += 15; weights.curve += 10; }
+  if (buntCount >= 2) { weights.fastball_lo += 18; weights.fastball_hi += 10; }
+  if (pushCount >= 2) { weights.fastball_hi += 12; weights.fastball_lo += 10; }
+
+  // 이닝 후반
+  if (G.inning >= G.totalInnings) {
+    weights.slider += 5; weights.curve += 5;
+  }
+
+  return weightedRandom(weights);
+}
+
+// ==============================================
+// AI 의사결정 - 타격 선택
+// ==============================================
+
+function getAiBattingChoice() {
+  const weights = { swing_big: 20, swing_acc: 20, swing_push: 20, swing_pull: 20, bunt: 8 };
+
+  // 점수 차 기반
+  const diff = G.scores.player - G.scores.ai; // 양수면 AI가 뒤짐
+  if (diff >= 2) { // 뒤지면 장타
+    weights.swing_big += 15;
+    weights.swing_pull += 12;
+    weights.bunt -= 5;
+  }
+  if (diff <= -2) { // 앞서면 안정
+    weights.swing_acc += 15;
+    weights.swing_push += 8;
+    weights.swing_big -= 10;
+  }
+
+  // 볼카운트
+  const bc = G.balls, sc = G.strikes;
+  if (bc >= 3) { weights.swing_acc += 10; weights.bunt += 5; } // 볼넷 노릴 수 있음
+  if (sc >= 2) { weights.swing_acc += 12; weights.swing_big -= 10; weights.bunt -= 8; }
+  if (bc === 0 && sc === 0) { weights.swing_big += 5; }
+
+  // 주자/아웃 상황 번트 전략
+  const runners = G.bases;
+  if (runners[0] && G.outs === 0 && diff >= 1) {
+    weights.bunt += 15; // 1루 주자 있고 1점이 필요
+  }
+  if ((runners[1] || runners[2]) && G.outs < 2 && diff >= 1) {
+    weights.swing_acc += 10; // 득점권
+  }
+
+  // 사용자 투구 패턴 카운터
+  const pPitch = G.playerPattern.pitching.slice(-5);
+  const loFast = pPitch.filter(x => x === 'fastball_lo').length;
+  const hiFast = pPitch.filter(x => x === 'fastball_hi').length;
+  const sliderC = pPitch.filter(x => x === 'slider').length;
+  const curveC  = pPitch.filter(x => x === 'curve').length;
+  const cuC     = pPitch.filter(x => x === 'changeup').length;
+
+  if (loFast >= 2) { weights.swing_push += 12; weights.swing_acc += 8; }
+  if (hiFast >= 2) { weights.swing_pull += 10; weights.swing_big += 8; }
+  if (sliderC >= 2) { weights.swing_push += 14; }
+  if ((curveC + cuC) >= 2) { weights.swing_acc += 12; weights.swing_push += 8; weights.swing_big -= 10; }
+
+  // 이닝 후반 압박
+  if (G.inning >= G.totalInnings && diff >= 1) {
+    weights.swing_big += 10;
+    weights.swing_pull += 8;
+  }
+
+  // bunt 최소값 보장
+  weights.bunt = Math.max(2, weights.bunt);
+
+  return weightedRandom(weights);
+}
+
+// ==============================================
+// 결과 계산 및 적용
+// ==============================================
+
+function resolveAtBatPitch(battingId, pitchId) {
+  const key = battingId + ':' + pitchId;
+  let probs = OUTCOME_TABLE[key];
+  if (!probs) {
+    probs = [['ball', 40], ['foul', 30], ['strike_swing', 30]];
+  }
+
+  // 카운트 기반 보정
+  probs = applyCountModifier(probs, battingId);
+
+  const outcome = sampleOutcome(probs);
+  applyOutcome(outcome, battingId);
+}
+
+function applyCountModifier(probs, battingId) {
+  // 깊은 복사
+  let p = probs.map(x => [...x]);
+  const bc = G.balls, sc = G.strikes;
+
+  // 2스트라이크 번트 파울 → 삼진
+  if (battingId === 'bunt' && sc === 2) {
+    p = p.map(([r, w]) => r === 'foul' ? ['strike_swing', w] : [r, w]);
+  }
+
+  // 3-2 풀카운트: 볼/스트라이크 비중 약간 조정 (심리 압박)
+  if (bc === 3 && sc === 2) {
+    p = p.map(([r, w]) => {
+      if (r === 'ball') return [r, w * 1.2];
+      if (r === 'strike_swing' || r === 'strike_called') return [r, w * 1.1];
+      return [r, w];
+    });
+  }
+
+  // 0-2: 유인구 효과 → ball 비중 소폭 증가
+  if (bc === 0 && sc === 2) {
+    p = p.map(([r, w]) => r === 'ball' ? [r, w * 1.3] : [r, w]);
+  }
+
+  // 정규화
+  const total = p.reduce((s, [, w]) => s + w, 0);
+  return p.map(([r, w]) => [r, w / total * 100]);
+}
+
+function sampleOutcome(probs) {
+  let r = Math.random() * 100;
+  for (const [result, prob] of probs) {
+    r -= prob;
+    if (r <= 0) return result;
+  }
+  return probs[probs.length - 1][0];
+}
+
+function applyOutcome(outcome, battingId) {
+  const isPlayerAttacking = G.halfInning === 0;
+  const attackerName = isPlayerAttacking ? G.playerName : G.aiName;
+  const defenderName = isPlayerAttacking ? G.aiName : G.playerName;
+
+  let msg = '';
+  let logClass = 'result-out';
+  let continueAtBat = true;
+  let showAnim = null;
+
+  switch (outcome) {
+    case 'ball':
+      G.balls++;
+      msg = `볼! (${G.balls}볼 ${G.strikes}스트)`;
+      logClass = 'result-ball';
+      if (G.balls >= 4) {
+        msg = `볼넷! ${attackerName} 1루 출루!`;
+        logClass = 'result-special';
+        applyWalk(isPlayerAttacking);
+        continueAtBat = false;
+      }
+      break;
+
+    case 'strike_called':
+      G.strikes++;
+      msg = `스트라이크! (루킹) (${G.balls}볼 ${G.strikes}스트)`;
+      logClass = 'result-strike';
+      if (G.strikes >= 3) { msg = '삼진! (루킹)'; continueAtBat = false; applyStrikeout(isPlayerAttacking); showAnim = 'K'; }
+      break;
+
+    case 'strike_swing':
+      G.strikes++;
+      msg = `헛스윙! 타이밍을 완전히 놓쳤다! (${G.balls}볼 ${G.strikes}스트)`;
+      logClass = 'result-strike';
+      if (G.strikes >= 3) { msg = '삼진! 헛스윙으로 물러난다!'; continueAtBat = false; applyStrikeout(isPlayerAttacking); showAnim = 'K'; }
+      break;
+
+    case 'foul':
+      if (G.strikes < 2) G.strikes++;
+      msg = `파울! (${G.balls}볼 ${G.strikes}스트)`;
+      logClass = 'result-ball';
+      break;
+
+    case 'groundout': {
+      const isDp = canDoublePlay();
+      if (isDp) {
+        msg = `땅볼! 병살 코스!! 공격 흐름이 끊긴다!`;
+        logClass = 'result-out';
+        applyDoublePlay(isPlayerAttacking);
+        continueAtBat = false;
+        showAnim = 'DP';
+      } else {
+        msg = `땅볼 아웃! (${G.outs + 1}아웃)`;
+        logClass = 'result-out';
+        applyOut(isPlayerAttacking);
+        continueAtBat = false;
+      }
+      break;
+    }
+
+    case 'flyout':
+      msg = `뜬공 아웃! (${G.outs + 1}아웃)`;
+      logClass = 'result-out';
+      applyOut(isPlayerAttacking);
+      continueAtBat = false;
+      break;
+
+    case 'single': {
+      msg = `안타!! ${attackerName} 1루 진출!`;
+      logClass = 'result-hit';
+      const runs = advanceRunners(1, isPlayerAttacking);
+      if (runs > 0) { msg += ` ${runs}점 득점!`; logClass = 'result-run'; }
+      G.bases[0] = true;
+      continueAtBat = false;
+      if (isPlayerAttacking) G.stats.playerHits++;
+      else G.stats.aiHits++;
+      break;
+    }
+
+    case 'double': {
+      msg = `2루타!! 강한 타구가 외야로!!`;
+      logClass = 'result-hit';
+      const runs = advanceRunners(2, isPlayerAttacking);
+      if (runs > 0) { msg += ` ${runs}점 득점!`; logClass = 'result-run'; }
+      G.bases[1] = true;
+      continueAtBat = false;
+      if (isPlayerAttacking) G.stats.playerHits++;
+      else G.stats.aiHits++;
+      break;
+    }
+
+    case 'triple': {
+      msg = `3루타!!! 타자가 3루까지 내달린다!!!`;
+      logClass = 'result-hit';
+      const runs = advanceRunners(3, isPlayerAttacking);
+      if (runs > 0) { msg += ` ${runs}점 득점!`; logClass = 'result-run'; }
+      G.bases[2] = true;
+      continueAtBat = false;
+      if (isPlayerAttacking) G.stats.playerHits++;
+      else G.stats.aiHits++;
+      break;
+    }
+
+    case 'homerun': {
+      const runnersOn = G.bases.filter(Boolean).length;
+      const totalRuns = runnersOn + 1;
+      msg = totalRuns >= 2
+        ? `홈런!!! ${totalRuns}점 홈런! 담장을 완전히 넘어간다!!!`
+        : `홈런!!! 솔로 홈런! 담장 밖으로!!!`;
+      logClass = 'result-hr';
+      advanceRunners(4, isPlayerAttacking);
+      G.bases = [false, false, false];
+      addScore(isPlayerAttacking, totalRuns);
+      continueAtBat = false;
+      showAnim = '홈런!';
+      if (isPlayerAttacking) { G.stats.playerHits++; G.stats.playerHR++; }
+      else { G.stats.aiHits++; G.stats.aiHR++; }
+      break;
+    }
+
+    case 'bunt_success': {
+      msg = `번트 성공! 절묘하게 굴러간다! 1루 세이프!`;
+      logClass = 'result-hit';
+      const runs = advanceRunners(1, isPlayerAttacking);
+      if (runs > 0) { msg += ` ${runs}점 득점!`; logClass = 'result-run'; }
+      G.bases[0] = true;
+      continueAtBat = false;
+      break;
+    }
+
+    case 'bunt_fail':
+      G.strikes++;
+      msg = `번트 실패! 공이 빗맞았다! (${G.balls}볼 ${G.strikes}스트)`;
+      logClass = 'result-strike';
+      if (G.strikes >= 3) { msg = '번트 삼진! 최악의 결과!'; applyStrikeout(isPlayerAttacking); continueAtBat = false; showAnim = 'K'; }
+      break;
+
+    case 'dp':
+      msg = `병살타! 최악의 상황!`;
+      logClass = 'result-out';
+      applyDoublePlay(isPlayerAttacking);
+      continueAtBat = false;
+      showAnim = 'DP';
+      break;
+
+    case 'walk':
+      G.balls = 4;
+      msg = `볼넷! ${attackerName} 출루!`;
+      logClass = 'result-special';
+      applyWalk(isPlayerAttacking);
+      continueAtBat = false;
+      break;
+
+    default:
+      msg = `결과: ${outcome}`;
+  }
+
+  addLog(msg, logClass);
+  if (showAnim) triggerAnimation(showAnim, outcome === 'homerun' ? 'color: #ff6b35' : outcome.includes('dp') ? 'color: #ff1744' : 'color: #ef4444');
+
+  renderCount();
+  renderBases();
+  renderSituation();
+  renderScoreboard();
+
+  if (!continueAtBat) {
+    G.phase = 'waiting';
+    setTimeout(() => {
+      if (!G.gameActive) return;
+      if (G.outs >= 3) {
+        endHalfInning();
+      } else {
+        startAtBat();
+      }
+    }, 600);
+  } else {
+    G.phase = G.halfInning === 0 ? 'batting' : 'pitching';
+    renderControls();
+  }
+}
+
+// ==============================================
+// 주자 진루 로직
+// ==============================================
+
+function advanceRunners(bases, isPlayerAttacking) {
+  // bases: 타자가 진루한 루 수 (1=단타, 2=2루타, 3=3루타, 4=홈런)
+  let runsScored = 0;
+  const [r1, r2, r3] = G.bases;
+
+  if (bases === 1) {
+    // 단타: 3루 → 홈 (확정), 2루 → 홈(60%), 3루(40%), 1루 → 2루
+    if (r3) { runsScored++; G.bases[2] = false; }
+    if (r2) {
+      if (Math.random() < 0.6) { runsScored++; G.bases[1] = false; }
+      else { G.bases[2] = true; G.bases[1] = false; }
+    }
+    if (r1) { G.bases[1] = true; G.bases[0] = false; }
+  } else if (bases === 2) {
+    // 2루타: 3루 → 홈, 2루 → 홈, 1루 → 홈(70%) 또는 3루(30%)
+    if (r3) { runsScored++; G.bases[2] = false; }
+    if (r2) { runsScored++; G.bases[1] = false; }
+    if (r1) {
+      if (Math.random() < 0.7) { runsScored++; G.bases[0] = false; }
+      else { G.bases[2] = true; G.bases[0] = false; }
+    }
+  } else if (bases === 3) {
+    // 3루타: 모든 주자 홈
+    if (r3) { runsScored++; G.bases[2] = false; }
+    if (r2) { runsScored++; G.bases[1] = false; }
+    if (r1) { runsScored++; G.bases[0] = false; }
+  } else if (bases === 4) {
+    // 홈런: 모든 주자 홈 (타자 포함 처리는 호출부에서)
+    if (r3) { runsScored++; G.bases[2] = false; }
+    if (r2) { runsScored++; G.bases[1] = false; }
+    if (r1) { runsScored++; G.bases[0] = false; }
+    // 타자 자신은 호출부에서 처리
+  }
+
+  if (runsScored > 0) addScore(isPlayerAttacking, runsScored);
+  return runsScored;
+}
+
+function addScore(isPlayer, runs) {
+  if (isPlayer) {
+    G.scores.player += runs;
+    const halfIdx = (G.inning - 1) * 2 + G.halfInning;
+    G.inningScores.player[halfIdx] = (G.inningScores.player[halfIdx] || 0) + runs;
+    G.currentHalfInningRuns += runs;
+  } else {
+    G.scores.ai += runs;
+    const halfIdx = (G.inning - 1) * 2 + G.halfInning;
+    G.inningScores.ai[halfIdx] = (G.inningScores.ai[halfIdx] || 0) + runs;
+    G.currentHalfInningRuns += runs;
+  }
+}
+
+function applyWalk(isPlayerAttacking) {
+  G.balls = 0;
+  // 밀어내기
+  if (G.bases[2] && G.bases[1] && G.bases[0]) {
+    addScore(isPlayerAttacking, 1);
+    addLog('만루 볼넷! 1점 밀어낸다!', 'result-run');
+  } else {
+    if (G.bases[1] && G.bases[0]) G.bases[2] = true;
+    else if (G.bases[0]) G.bases[1] = true;
+    G.bases[0] = true;
+  }
+  G.balls = 0;
+  G.strikes = 0;
+  renderBases();
+  renderScoreboard();
+}
+
+function applyStrikeout(isPlayerAttacking) {
+  G.outs++;
+  if (isPlayerAttacking) G.stats.playerK++;
+  else G.stats.aiK++;
+}
+
+function applyOut(isPlayerAttacking) {
+  G.outs++;
+}
+
+function canDoublePlay() {
+  return G.outs < 2 && G.bases[0];
+}
+
+function applyDoublePlay(isPlayerAttacking) {
+  // 타자 아웃 + 1루 주자 아웃
+  G.outs += 2;
+  G.bases[0] = false;
+  if (G.outs > 3) G.outs = 3;
+}
+
+// ==============================================
+// 이닝 종료
+// ==============================================
+
+function endHalfInning() {
+  const halfIdx = (G.inning - 1) * 2 + G.halfInning;
+  const runs = G.currentHalfInningRuns;
+
+  // 이닝 스코어 기록
+  if (G.halfInning === 0) {
+    G.inningScores.player[halfIdx] = G.inningScores.player[halfIdx] || 0;
+  } else {
+    G.inningScores.ai[halfIdx] = G.inningScores.ai[halfIdx] || 0;
+  }
+
+  renderScoreboard();
+
+  // 다음 하프 이닝 또는 이닝 전환
+  if (G.halfInning === 0) {
+    G.halfInning = 1;
+    startHalfInning();
+  } else {
+    // 이닝 완료
+    G.halfInning = 0;
+
+    // 경기 종료 조건
+    if (G.inning >= G.totalInnings) {
+      endGame();
+      return;
+    }
+
+    G.inning++;
+    startHalfInning();
+  }
+}
+
+function endGame() {
+  G.gameActive = false;
+  G.phase = 'ended';
+
+  const p = G.scores.player;
+  const a = G.scores.ai;
+  let result = p > a ? 'win' : p < a ? 'lose' : 'draw';
+  let resultText = p > a ? '승리!' : p < a ? '패배...' : '무승부';
+
+  document.getElementById('endResultText').textContent = resultText;
+  document.getElementById('endResultText').className = 'end-result ' + result;
+  document.getElementById('endScoreP').textContent = p;
+  document.getElementById('endScoreA').textContent = a;
+
+  const stats = `
+    <div class="end-stats-row"><span class="end-stats-key">${G.playerName} 안타</span><span class="end-stats-val">${G.stats.playerHits}</span></div>
+    <div class="end-stats-row"><span class="end-stats-key">${G.playerName} 홈런</span><span class="end-stats-val">${G.stats.playerHR}</span></div>
+    <div class="end-stats-row"><span class="end-stats-key">${G.playerName} 삼진</span><span class="end-stats-val">${G.stats.playerK}</span></div>
+    <div class="end-stats-row"><span class="end-stats-key">${G.aiName} 안타</span><span class="end-stats-val">${G.stats.aiHits}</span></div>
+    <div class="end-stats-row"><span class="end-stats-key">${G.aiName} 홈런</span><span class="end-stats-val">${G.stats.aiHR}</span></div>
+    <div class="end-stats-row"><span class="end-stats-key">${G.aiName} 삼진</span><span class="end-stats-val">${G.stats.aiK}</span></div>
+    <div class="end-stats-row"><span class="end-stats-key">총 이닝</span><span class="end-stats-val">${G.totalInnings}회</span></div>
+  `;
+  document.getElementById('endStats').innerHTML = stats;
+
+  addLog(`━━━ 경기 종료: ${G.playerName} ${p} - ${a} ${G.aiName} ━━━`, 'result-special');
+  if (result === 'win') triggerAnimation('승리!!!', 'color: #ffd700');
+  else if (result === 'lose') triggerAnimation('패배...', 'color: #ff1744');
+  else triggerAnimation('무승부', 'color: #00c8ff');
+
+  setTimeout(() => showScreen('endScreen'), 1800);
+}
+
+// ==============================================
+// 렌더링
+// ==============================================
+
+function buildScoreboard() {
+  const n = G.totalInnings;
+
+  // 헤더
+  let hHtml = `<div class="sb-cell header team-name">팀</div>`;
+  for (let i = 1; i <= n; i++) {
+    hHtml += `<div class="sb-cell header" id="sbHead${i}">${i}</div>`;
+  }
+  hHtml += `<div class="sb-cell header">R</div><div class="sb-cell header">H</div>`;
+  document.getElementById('sbHeader').style.gridTemplateColumns = `120px repeat(${n}, 1fr) 50px 50px`;
+  document.getElementById('sbHeader').innerHTML = hHtml;
+
+  // 행 설정
+  const rowStyle = `grid-template-columns: 120px repeat(${n}, 1fr) 50px 50px`;
+  document.getElementById('sbPlayerRow').style.cssText = rowStyle;
+  document.getElementById('sbAiRow').style.cssText = rowStyle;
+}
+
+function renderScoreboard() {
+  const n = G.totalInnings;
+
+  function buildRow(isPlayer) {
+    const name = isPlayer ? G.playerName : G.aiName;
+    const cls = isPlayer ? 'player-team' : 'ai-team';
+    let html = `<div class="sb-cell team-name ${cls}">${name}</div>`;
+    for (let i = 1; i <= n; i++) {
+      const topIdx = (i - 1) * 2;
+      const botIdx = topIdx + 1;
+      let val = '';
+      let isCurrent = false;
+
+      if (isPlayer) {
+        const topScore = G.inningScores.player[topIdx];
+        if (topScore !== null && topScore !== undefined) val = topScore;
+      } else {
+        const botScore = G.inningScores.ai[botIdx];
+        if (botScore !== null && botScore !== undefined) val = botScore;
+      }
+
+      // 현재 이닝 강조
+      if (i === G.inning) isCurrent = true;
+
+      const scored = val !== '' && val > 0;
+      html += `<div class="sb-cell ${scored ? 'scored' : ''} ${isCurrent ? 'current-inning' : ''}">${val !== '' ? val : '·'}</div>`;
+    }
+    const total = isPlayer ? G.scores.player : G.scores.ai;
+    const hits = isPlayer ? G.stats.playerHits : G.stats.aiHits;
+    html += `<div class="sb-cell total">${total}</div>`;
+    html += `<div class="sb-cell">${hits}</div>`;
+    return html;
+  }
+
+  document.getElementById('sbPlayerRow').innerHTML = buildRow(true);
+  document.getElementById('sbAiRow').innerHTML = buildRow(false);
+}
+
+function renderCount() {
+  const ballDots = document.getElementById('ballDots');
+  const strikeDots = document.getElementById('strikeDots');
+  const outDots = document.getElementById('outDots');
+
+  ballDots.innerHTML = [0,1,2,3].map(i =>
+    `<div class="dot ball ${i < G.balls ? 'on' : ''}"></div>`
+  ).join('');
+  strikeDots.innerHTML = [0,1].map(i =>
+    `<div class="dot strike ${i < G.strikes ? 'on' : ''}"></div>`
+  ).join('');
+  outDots.innerHTML = [0,1,2].map(i =>
+    `<div class="dot out ${i < G.outs ? 'on' : ''}"></div>`
+  ).join('');
+}
+
+function renderBases() {
+  document.getElementById('base1').classList.toggle('on', G.bases[0]);
+  document.getElementById('base2').classList.toggle('on', G.bases[1]);
+  document.getElementById('base3').classList.toggle('on', G.bases[2]);
+}
+
+function renderSituation() {
+  document.getElementById('sitOut').textContent = G.outs + ' 아웃';
+  const r = [];
+  if (G.bases[0]) r.push('1루');
+  if (G.bases[1]) r.push('2루');
+  if (G.bases[2]) r.push('3루');
+  document.getElementById('sitRunners').textContent = r.length ? r.join(', ') : '없음';
+
+  const diff = G.scores.player - G.scores.ai;
+  const diffText = diff > 0 ? `+${diff} (리드)` : diff < 0 ? `${diff} (뒤짐)` : '동점';
+  document.getElementById('sitScoreDiff').textContent = diffText;
+
+  const isPlayerAttack = G.halfInning === 0;
+  document.getElementById('sitRole').textContent = isPlayerAttack ? '🏏 타자' : '⚾ 투수';
+}
+
+function updateInningDisplay() {
+  const isPlayerAttack = G.halfInning === 0;
+  document.getElementById('inningText').textContent = G.inning + '회';
+  const badge = document.getElementById('halfBadge');
+  badge.textContent = isPlayerAttack ? '초 (공격)' : '말 (수비)';
+  badge.className = 'half-badge ' + (isPlayerAttack ? 'top' : 'bot');
+}
+
+function renderPattern() {
+  const chips = document.getElementById('patternChips');
+  const isPlayerAttack = G.halfInning === 0;
+  const pattern = isPlayerAttack ? G.playerPattern.batting : G.playerPattern.pitching;
+  const recent = pattern.slice(-5);
+
+  if (recent.length === 0) {
+    chips.innerHTML = '<span class="pattern-chip">데이터 없음</span>';
+    return;
+  }
+
+  // 빈도 계산
+  const freq = {};
+  recent.forEach(x => freq[x] = (freq[x] || 0) + 1);
+
+  const opts = isPlayerAttack ? BATTING_OPTIONS : PITCH_OPTIONS;
+  const html = Object.entries(freq)
+    .sort((a, b) => b[1] - a[1])
+    .map(([id, cnt]) => {
+      const opt = opts.find(o => o.id === id);
+      const label = opt ? opt.label : id;
+      const hot = cnt >= 2;
+      return `<span class="pattern-chip ${hot ? 'hot' : ''}">${label} ×${cnt}</span>`;
+    }).join('');
+  chips.innerHTML = html;
+}
+
+// ==============================================
+// 로그
+// ==============================================
+
+function addLog(msg, cls) {
+  const body = document.getElementById('logBody');
+  const entry = document.createElement('div');
+  entry.className = 'log-entry ' + (cls || '');
+  entry.textContent = msg;
+  body.appendChild(entry);
+  body.scrollTop = body.scrollHeight;
+  G.logEntries.push({ msg, cls });
+  document.getElementById('logCount').textContent = G.logEntries.length;
+}
+
+function clearLog() {
+  document.getElementById('logBody').innerHTML = '';
+  G.logEntries = [];
+  document.getElementById('logCount').textContent = '0';
+}
+
+// ==============================================
+// 애니메이션
+// ==============================================
+
+function triggerAnimation(text, style) {
+  const overlay = document.getElementById('animOverlay');
+  const t = document.getElementById('animText');
+  t.textContent = text;
+  t.style.cssText = style || 'color: #ffd700';
+  overlay.classList.add('show');
+  setTimeout(() => overlay.classList.remove('show'), 900);
+}
+
+// ==============================================
+// 디버그
+// ==============================================
+
+function toggleDebug() {
+  G.debugMode = !G.debugMode;
+  const btn = document.getElementById('debugBtn');
+  const panel = document.getElementById('debugPanel');
+  btn.classList.toggle('active', G.debugMode);
+  panel.classList.toggle('visible', G.debugMode);
+  if (!G.debugMode) panel.innerHTML = '';
+}
+
+function renderDebug(battingId, pitchId, playerBatting) {
+  if (!G.debugMode) return;
+  const panel = document.getElementById('debugPanel');
+  const key = battingId + ':' + pitchId;
+  let probs = applyCountModifier(OUTCOME_TABLE[key] || [], battingId);
+
+  const battOpt = BATTING_OPTIONS.find(o => o.id === battingId);
+  const pitchOpt = PITCH_OPTIONS.find(o => o.id === pitchId);
+
+  let html = `<div class="debug-title">🔧 디버그 정보</div>`;
+  html += `<div class="debug-row">역할: <span>${playerBatting ? '사용자=타자, AI=투수' : '사용자=투수, AI=타자'}</span></div>`;
+  html += `<div class="debug-row">조합: <span>${battOpt?.label} × ${pitchOpt?.label}</span></div>`;
+  html += `<div class="debug-row">볼카운트: <span>${G.balls}B ${G.strikes}S ${G.outs}O</span></div>`;
+  html += `<div class="debug-row">주자: <span>${G.bases.map((b,i) => b ? (i+1)+'루' : '').filter(Boolean).join(',') || '없음'}</span></div>`;
+  html += `<div class="debug-row">점수: <span>${G.playerName} ${G.scores.player} - ${G.scores.ai} ${G.aiName}</span></div>`;
+  html += `<div class="debug-row">--- 적용 확률 ---</div>`;
+  probs.sort((a,b) => b[1]-a[1]).slice(0,8).forEach(([r, p]) => {
+    html += `<div class="debug-row">${r}: <span>${p.toFixed(1)}%</span></div>`;
+  });
+  html += `<div class="debug-row">사용자 최근 패턴: <span>${playerBatting ? G.playerPattern.batting.slice(-5).join(', ') : G.playerPattern.pitching.slice(-5).join(', ')}</span></div>`;
+
+  panel.innerHTML = html;
+  panel.classList.add('visible');
+}
+
+// ==============================================
+// 확률 모달
+// ==============================================
+
+function toggleProbModal() {
+  const modal = document.getElementById('probModal');
+  modal.classList.toggle('visible');
+  if (modal.classList.contains('visible')) buildProbTable();
+}
+
+function buildProbTable() {
+  const wrap = document.getElementById('probTableWrap');
+
+  // 요약 테이블 생성
+  let html = '<table class="prob-table"><thead><tr>';
+  html += '<th class="row-header">타격 \\ 투구</th>';
+  PITCH_OPTIONS.forEach(p => {
+    html += `<th>${p.icon}<br>${p.label}</th>`;
+  });
+  html += '</tr></thead><tbody>';
+
+  BATTING_OPTIONS.forEach(bat => {
+    html += `<tr><th class="row-header">${bat.icon} ${bat.label}</th>`;
+    PITCH_OPTIONS.forEach(pit => {
+      const key = bat.id + ':' + pit.id;
+      const probs = OUTCOME_TABLE[key] || [];
+      const hrProb = probs.find(([r]) => r === 'homerun');
+      const hitProb = probs.filter(([r]) => ['single','double','triple','bunt_success'].includes(r)).reduce((s,[,w]) => s+w, 0);
+      const kProb = probs.filter(([r]) => ['strike_swing','bunt_fail'].includes(r)).reduce((s,[,w]) => s+w, 0);
+      const outProb = probs.filter(([r]) => ['groundout','flyout','dp'].includes(r)).reduce((s,[,w]) => s+w, 0);
+      const hrPct = hrProb ? hrProb[1] : 0;
+
+      html += `<td onclick="showCellDetail('${bat.id}','${pit.id}',this)">`;
+      if (hrPct > 0) html += `<div class="cell-hr">HR ${hrPct}%</div>`;
+      html += `<div class="cell-hit">안타 ${hitProb.toFixed(0)}%</div>`;
+      html += `<div class="cell-k">K ${kProb.toFixed(0)}%</div>`;
+      html += `<div class="cell-out">아웃 ${outProb.toFixed(0)}%</div>`;
+      html += '</td>';
+    });
+    html += '</tr>';
+  });
+
+  html += '</tbody></table>';
+  wrap.innerHTML = html;
+  document.getElementById('cellDetail').classList.remove('visible');
+}
+
+function showCellDetail(batId, pitId, el) {
+  const key = batId + ':' + pitId;
+  const probs = OUTCOME_TABLE[key] || [];
+  const bat = BATTING_OPTIONS.find(o => o.id === batId);
+  const pit = PITCH_OPTIONS.find(o => o.id === pitId);
+
+  const detail = document.getElementById('cellDetail');
+  let html = `<div class="cell-detail-title">${bat.icon} ${bat.label} vs ${pit.icon} ${pit.label}</div>`;
+  probs.sort((a,b) => b[1]-a[1]).forEach(([r, p]) => {
+    html += `<div class="cell-detail-row"><span>${translateResult(r)}</span><span class="cell-detail-prob">${p}%</span></div>`;
+  });
+  detail.innerHTML = html;
+  detail.classList.add('visible');
+}
+
+function translateResult(r) {
+  const map = {
+    ball: '볼', strike_swing: '헛스윙', strike_called: '루킹 스트라이크',
+    foul: '파울', groundout: '땅볼 아웃', flyout: '뜬공 아웃',
+    single: '안타', double: '2루타', triple: '3루타', homerun: '홈런',
+    bunt_success: '번트 성공', bunt_fail: '번트 실패', dp: '병살타', walk: '볼넷'
+  };
+  return map[r] || r;
+}
+
+// ==============================================
+// 유틸
+// ==============================================
+
+function weightedRandom(weights) {
+  const total = Object.values(weights).reduce((a, b) => a + b, 0);
+  let r = Math.random() * total;
+  for (const [key, w] of Object.entries(weights)) {
+    r -= w;
+    if (r <= 0) return key;
+  }
+  return Object.keys(weights)[0];
+}
+
+function updatePattern(arr, val) {
+  arr.push(val);
+  if (arr.length > 10) arr.shift();
+}
+
+// ==============================================
+// 이닝 표시 초기화
+// ==============================================
+updateInningDisplay();
+</script>
+</body>
+</html>
